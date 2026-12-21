@@ -8,7 +8,7 @@ i wyświetlana bez rozmycia (nearest neighbor).
 - Generowanie świata: wzgórza, drzewa, woda i plaże, śnieg na szczytach, chmury, bananowy łuk przy spawnie
 - Kopanie (LPM) i stawianie bloków (PPM), podświetlenie celowanego bloku
 - Rączka po prawej stronie ekranu trzymająca wybrany blok, macha przy kopaniu
-- Pełne eq pod **E** (14 bloków z ikonami tekstur) + hotbar 1–9 / kółko myszy
+- Eq pod **E** jak w MC: szary panel, sloty zbroi, podgląd postaci banana, Konstruowanie 2×2, siatka 9×3 + hotbar 9; w slotach małe bloki 3D, klik wybiera blok do ręki. Hotbar też 1–9 / kółko myszy, a kwadratowe ramię z prawego dolnego rogu trzyma wybrany blok
 - Bloki: trawa, ziemia, kamień, drewno, liście, deski, piasek, bruk, cegły,
   szkło, blok banana, śnieg, żwir, skała macierzysta
 - Świat zapisuje się sam, **R** generuje nowy
