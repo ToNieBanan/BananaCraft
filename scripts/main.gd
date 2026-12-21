@@ -62,7 +62,9 @@ var blocks: Dictionary = {} # Vector3i -> int
 var world_seed := 20261221
 var edits: Dictionary = {}
 var atlas_tex: ImageTexture
-var tile_icons: Dictionary = {} # block id -> ImageTexture (ikona 16x16)
+var atlas_img: Image
+var tile_icons: Dictionary = {} # block id -> ImageTexture (tekstura 16x16)
+var cube_icons: Dictionary = {} # block id -> maly blok 3D izometryczny 48x48
 var chunk_nodes: Dictionary = {} # Vector2i -> MeshInstance3D (chunki 16x16)
 var highlight: MeshInstance3D
 var camera: Camera3D
@@ -89,7 +91,12 @@ var shot_eq := false
 var hud_label: Label
 var name_label: Label
 var hotbar_box: HBoxContainer
-var eq_panel: PanelContainer
+var eq_panel: Panel
+var eq_grid_buttons: Array[Button] = []
+var eq_hotbar_buttons: Array[Button] = []
+var eq_armor_slots: Array[Button] = []
+var eq_craft_slots: Array[Button] = []
+var title_label: Label
 var crosshair: Label
 
 func _ready() -> void:
@@ -135,13 +142,58 @@ func _build_atlas() -> void:
 		for y in range(TILE):
 			for x in range(TILE):
 				_px(img, tile, x, y, _tile_pixel(tile, x, y, rng))
+	atlas_img = img
 	atlas_tex = ImageTexture.create_from_image(img)
-	# Ikony do eq/hotbara: wycinamy kafelek boku bloku (16x16).
+	# Tekstury blokow 16x16 oraz ikonki eq/hotbara: maly blok 3D
+	# izometryczny (gora + dwa boki), nie plaska tekstura na cale okienko.
 	for b in ALL_BLOCKS:
 		var t: int = BLOCK_TILES[b][2]
 		var icon := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
 		icon.blit_rect(img, Rect2i((t % ATLAS_COLS) * TILE, (t / ATLAS_COLS) * TILE, TILE, TILE), Vector2i.ZERO)
 		tile_icons[b] = ImageTexture.create_from_image(icon)
+		cube_icons[b] = _make_cube_icon(b)
+
+func _atlas_pixel(tile: int, u: float, v: float) -> Color:
+	var x := clampi(int(u * TILE), 0, TILE - 1)
+	var y := clampi(int(v * TILE), 0, TILE - 1)
+	return atlas_img.get_pixel((tile % ATLAS_COLS) * TILE + x,
+		(tile / ATLAS_COLS) * TILE + y)
+
+# Rysuje kostke 36x36 na przezroczystym tle 48x48 z tekstur 16x16 bloku.
+func _make_cube_icon(block_id: int) -> ImageTexture:
+	var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var top_tile: int = BLOCK_TILES[block_id][0]
+	var side_tile: int = BLOCK_TILES[block_id][2]
+	for py in range(48):
+		for px in range(48):
+			var x := px + 0.5
+			var y := py + 0.5
+			var c := Color(0, 0, 0, 0)
+			# gora: romb (24,6)-(42,15)-(24,24)-(6,15)
+			var dx := (x - 24.0) / 18.0
+			var dy := (y - 6.0) / 9.0
+			var tu := (dx + dy) * 0.5
+			var tv := (dy - dx) * 0.5
+			if tu >= 0.0 and tu < 1.0 and tv >= 0.0 and tv < 1.0:
+				c = _atlas_pixel(top_tile, tu, tv)
+			elif x >= 6.0 and x < 24.0:
+				# lewy bok: (6,15)-(24,24)-(24,42)-(6,33)
+				var u := (x - 6.0) / 18.0
+				var v := (y - 15.0 - 9.0 * u) / 18.0
+				if v >= 0.0 and v < 1.0:
+					c = _atlas_pixel(side_tile, u, v)
+					c = Color(c.r * 0.72, c.g * 0.72, c.b * 0.72, c.a)
+			elif x >= 24.0 and x < 42.0:
+				# prawy bok: (24,24)-(42,15)-(42,33)-(24,42)
+				var u := (x - 24.0) / 18.0
+				var v := (y - 24.0 + 9.0 * u) / 18.0
+				if v >= 0.0 and v < 1.0:
+					c = _atlas_pixel(side_tile, u, v)
+					c = Color(c.r * 0.52, c.g * 0.52, c.b * 0.52, c.a)
+			if c.a > 0.0:
+				img.set_pixel(px, py, c)
+	return ImageTexture.create_from_image(img)
 
 func _vary(c: Color, rng: RandomNumberGenerator, amt: float) -> Color:
 	var f := 1.0 + rng.randf_range(-amt, amt)
@@ -327,33 +379,33 @@ func _wire_box_mesh() -> ArrayMesh:
 func _build_hand() -> void:
 	hand_root = Node3D.new()
 	camera.add_child(hand_root)
-	hand_root.position = Vector3(0.74, -0.56, -1.05)
-	hand_root.rotation_degrees = Vector3(-12, -18, 0)
+	hand_root.position = Vector3(0.60, -0.40, -1.02)
+	hand_root.rotation_degrees = Vector3(-10, -16, -7)
 	# raczka: przedramie + rekaw
 	var arm := MeshInstance3D.new()
 	var arm_mesh := BoxMesh.new()
-	arm_mesh.size = Vector3(0.14, 0.14, 0.58)
+	arm_mesh.size = Vector3(0.16, 0.92, 0.16)
 	arm.mesh = arm_mesh
 	var skin := StandardMaterial3D.new()
 	skin.albedo_color = Color(0.78, 0.53, 0.36)
 	arm.material_override = skin
-	arm.position = Vector3(0.10, -0.16, 0.28)
-	arm.rotation_degrees = Vector3(38, 0, 0)
+	arm.position = Vector3(0.24, -0.42, 0.16)
+	arm.rotation_degrees = Vector3(18, -10, 38)
 	arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hand_root.add_child(arm)
 	var sleeve := MeshInstance3D.new()
 	var sl_mesh := BoxMesh.new()
-	sl_mesh.size = Vector3(0.20, 0.20, 0.30)
+	sl_mesh.size = Vector3(0.23, 0.48, 0.23)
 	sleeve.mesh = sl_mesh
 	var sl_mat := StandardMaterial3D.new()
 	sl_mat.albedo_color = Color(0.98, 0.82, 0.12)
 	sleeve.material_override = sl_mat
-	sleeve.position = Vector3(0.16, -0.34, 0.48)
-	sleeve.rotation_degrees = Vector3(38, 0, 0)
+	sleeve.position = Vector3(0.46, -0.70, 0.26)
+	sleeve.rotation_degrees = Vector3(18, -10, 38)
 	sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hand_root.add_child(sleeve)
 	hand_cube = MeshInstance3D.new()
-	hand_cube.position = Vector3(-0.06, 0.10, -0.12)
+	hand_cube.position = Vector3(-0.04, 0.06, -0.10)
 	hand_cube.rotation_degrees = Vector3(18, 38, 0)
 	hand_cube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hand_root.add_child(hand_cube)
@@ -633,8 +685,8 @@ func _update_camera() -> void:
 	# raczka: kołysanie + machanie przy kopaniu
 	swing = maxf(0.0, swing - 0.06)
 	var sw := sin(swing * PI) * 0.9
-	hand_root.position = Vector3(0.74, -0.56 + sin(bob_time * 0.5) * 0.018 - sw * 0.12, -1.05 - sw * 0.18)
-	hand_root.rotation_degrees = Vector3(-12 - sw * 55.0, -18, 0)
+	hand_root.position = Vector3(0.60, -0.40 + sin(bob_time * 0.5) * 0.018 - sw * 0.12, -1.02 - sw * 0.18)
+	hand_root.rotation_degrees = Vector3(-10 - sw * 55.0, -16, -7)
 
 func _look_dir() -> Vector3:
 	return -camera.global_transform.basis.z
@@ -803,14 +855,14 @@ func _build_ui() -> void:
 	hud_label.add_theme_constant_override("shadow_offset_y", 2)
 	hud_label.text = "WASD + mysz • LPM kop • PPM postaw • E eq • F latanie"
 	layer.add_child(hud_label)
-	var title := Label.new()
-	title.text = "🍌 BananaCraft"
-	title.add_theme_font_size_override("font_size", 26)
-	title.add_theme_color_override("font_color", Color(1, 0.85, 0.15))
-	title.add_theme_color_override("font_shadow_color", Color.BLACK)
-	title.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	title.position = Vector2(-110, 8)
-	layer.add_child(title)
+	title_label = Label.new()
+	title_label.text = "🍌 BananaCraft"
+	title_label.add_theme_font_size_override("font_size", 26)
+	title_label.add_theme_color_override("font_color", Color(1, 0.85, 0.15))
+	title_label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	title_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_label.position = Vector2(-110, 8)
+	layer.add_child(title_label)
 	name_label = Label.new()
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.add_theme_font_size_override("font_size", 22)
@@ -837,60 +889,237 @@ func _build_ui() -> void:
 		hotbar_box.add_child(btn)
 	_build_eq(layer)
 
+# Szary panel eq jak na zdjeciu Mateusza, ale wszystkie grafiki wlasne:
+# sloty zbroi, podglad postaci banana, Konstruowanie 2x2, siatka 9x3 + hotbar.
+func _slot_style(bg: Color, border: Color, width: int) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(width)
+	s.set_corner_radius_all(0)
+	s.set_content_margin_all(3)
+	return s
+
+func _make_slot(parent: Control, pos: Vector2, icon: Texture2D = null) -> Button:
+	var btn := Button.new()
+	btn.position = pos
+	btn.size = Vector2(54, 54)
+	btn.custom_minimum_size = Vector2(54, 54)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.expand_icon = true
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+	# ikona bloku 16x16 powiekszana x3 bez rozmycia
+	btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if icon:
+		btn.icon = icon
+	btn.add_theme_stylebox_override("normal",
+		_slot_style(Color(0.545, 0.545, 0.545), Color(0.216, 0.216, 0.216), 2))
+	btn.add_theme_stylebox_override("hover",
+		_slot_style(Color(0.66, 0.66, 0.66), Color(1, 1, 1), 2))
+	btn.add_theme_stylebox_override("pressed",
+		_slot_style(Color(0.62, 0.62, 0.62), Color(1, 0.82, 0.12), 3))
+	parent.add_child(btn)
+	return btn
+
+func _img_rect(img: Image, x: int, y: int, w: int, h: int, c: Color) -> void:
+	for yy in range(y, y + h):
+		for xx in range(x, x + w):
+			if xx >= 0 and yy >= 0 and xx < img.get_width() and yy < img.get_height():
+				img.set_pixel(xx, yy, c)
+
+func _img_outline(img: Image, x: int, y: int, w: int, h: int, c: Color) -> void:
+	_img_rect(img, x, y, w, 2, c)
+	_img_rect(img, x, y + h - 2, w, 2, c)
+	_img_rect(img, x, y, 2, h, c)
+	_img_rect(img, x + w - 2, y, 2, h, c)
+
+# Wlasne ikonki slotow zbroi/tarczy rysowane pikselami (32x32).
+func _armor_icon(kind: int) -> ImageTexture:
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var c := Color(0.25, 0.25, 0.25, 0.85)
+	match kind:
+		0: # helm
+			_img_outline(img, 7, 5, 18, 15, c)
+			_img_rect(img, 7, 18, 4, 8, c)
+			_img_rect(img, 21, 18, 4, 8, c)
+		1: # napierśnik
+			_img_outline(img, 9, 7, 14, 18, c)
+			_img_rect(img, 4, 8, 5, 9, c)
+			_img_rect(img, 23, 8, 5, 9, c)
+		2: # spodnie
+			_img_rect(img, 8, 5, 16, 5, c)
+			_img_outline(img, 8, 10, 7, 17, c)
+			_img_outline(img, 17, 10, 7, 17, c)
+		3: # buty
+			_img_outline(img, 6, 6, 7, 16, c)
+			_img_outline(img, 19, 6, 7, 16, c)
+			_img_rect(img, 5, 22, 10, 4, c)
+			_img_rect(img, 18, 22, 10, 4, c)
+		4: # tarcza
+			_img_outline(img, 8, 4, 16, 18, c)
+			_img_rect(img, 11, 22, 10, 3, c)
+			_img_rect(img, 14, 25, 4, 3, c)
+	return ImageTexture.create_from_image(img)
+
+# Wlasny podglad postaci: bananowy bohater rysowany pikselami (48x80).
+func _character_texture() -> ImageTexture:
+	var img := Image.create(48, 80, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var yellow := Color(1, 0.82, 0.12)
+	var yellow_dark := Color(0.85, 0.62, 0.05)
+	var skin := Color(0.96, 0.76, 0.55)
+	var shirt := Color(0.10, 0.62, 0.55)
+	var pants := Color(0.35, 0.24, 0.55)
+	var shoes := Color(0.25, 0.25, 0.28)
+	# bananowa czapka z ogonkiem
+	_img_rect(img, 22, 1, 4, 5, Color(0.35, 0.55, 0.20))
+	_img_rect(img, 14, 5, 20, 6, yellow)
+	_img_rect(img, 12, 9, 5, 14, yellow)
+	_img_rect(img, 31, 9, 5, 14, yellow_dark)
+	# twarz
+	_img_rect(img, 16, 11, 16, 15, skin)
+	_img_rect(img, 19, 16, 3, 4, Color(0.12, 0.10, 0.10))
+	_img_rect(img, 27, 16, 3, 4, Color(0.12, 0.10, 0.10))
+	_img_rect(img, 21, 22, 7, 2, Color(0.55, 0.30, 0.20))
+	# tulow i rece
+	_img_rect(img, 15, 27, 18, 20, shirt)
+	_img_rect(img, 22, 31, 4, 10, yellow) # banan na koszulce
+	_img_rect(img, 9, 28, 6, 16, shirt)
+	_img_rect(img, 33, 28, 6, 16, shirt)
+	_img_rect(img, 9, 44, 6, 8, skin)
+	_img_rect(img, 33, 44, 6, 8, skin)
+	# nogi i buty
+	_img_rect(img, 16, 47, 7, 24, pants)
+	_img_rect(img, 25, 47, 7, 24, pants)
+	_img_rect(img, 15, 71, 9, 6, shoes)
+	_img_rect(img, 24, 71, 9, 6, shoes)
+	return ImageTexture.create_from_image(img)
+
 func _build_eq(layer: CanvasLayer) -> void:
-	eq_panel = PanelContainer.new()
-	eq_panel.add_theme_stylebox_override("panel",
-		_style(Color(0.12, 0.10, 0.07, 0.96), Color(1, 0.82, 0.12), 3))
+	eq_panel = Panel.new()
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.776, 0.776, 0.776) # jasnoszary panel
+	panel_style.border_color = Color(0.15, 0.15, 0.15)
+	panel_style.set_border_width_all(3)
+	panel_style.set_corner_radius_all(8)
+	eq_panel.add_theme_stylebox_override("panel", panel_style)
 	eq_panel.set_anchors_preset(Control.PRESET_CENTER)
-	eq_panel.position = Vector2(-340, -250)
-	eq_panel.size = Vector2(680, 500)
+	eq_panel.position = Vector2(-350, -280)
+	eq_panel.size = Vector2(700, 560)
 	eq_panel.visible = false
 	layer.add_child(eq_panel)
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	eq_panel.add_child(vbox)
-	var head := Label.new()
-	head.text = "🎒 Ekwipunek — kliknij blok, zeby wziac go do reki (E zamyka)"
-	head.add_theme_font_size_override("font_size", 21)
-	head.add_theme_color_override("font_color", Color(1, 0.88, 0.3))
-	vbox.add_child(head)
-	var grid := GridContainer.new()
-	grid.columns = 5
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	vbox.add_child(grid)
-	for b in ALL_BLOCKS:
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(124, 96)
-		btn.icon = tile_icons[b]
-		btn.expand_icon = true
-		btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn.text = BLOCK_NAMES[b] + "\n∞"
-		btn.add_theme_font_size_override("font_size", 14)
-		btn.add_theme_stylebox_override("normal",
-			_style(Color(0.22, 0.19, 0.14, 1), Color(0.55, 0.48, 0.35), 2))
-		btn.add_theme_stylebox_override("hover",
-			_style(Color(0.35, 0.30, 0.16, 1), Color(1, 0.82, 0.12), 3))
-		var bid := b
+
+	# sloty zbroi po lewej
+	for i in range(4):
+		var slot := _make_slot(eq_panel, Vector2(28, 24 + i * 59), _armor_icon(i))
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		eq_armor_slots.append(slot)
+
+	# podglad postaci banana na czarnym tle
+	var preview := Panel.new()
+	preview.position = Vector2(92, 24)
+	preview.size = Vector2(150, 231)
+	var preview_style := StyleBoxFlat.new()
+	preview_style.bg_color = Color(0.02, 0.02, 0.02)
+	preview_style.border_color = Color(0.216, 0.216, 0.216)
+	preview_style.set_border_width_all(2)
+	preview.add_theme_stylebox_override("panel", preview_style)
+	eq_panel.add_child(preview)
+	var character := TextureRect.new()
+	character.texture = _character_texture()
+	character.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	character.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	character.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	character.position = Vector2(18, 8)
+	character.size = Vector2(114, 215)
+	preview.add_child(character)
+
+	# tarcza i ksiazka banana obok postaci
+	var shield := _make_slot(eq_panel, Vector2(252, 177), _armor_icon(4))
+	shield.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var book := _make_slot(eq_panel, Vector2(316, 177), cube_icons[B_BANANA])
+	book.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Konstruowanie 2x2 -> wynik
+	var craft_label := Label.new()
+	craft_label.text = "Konstruowanie"
+	craft_label.position = Vector2(408, 20)
+	craft_label.size = Vector2(264, 36)
+	craft_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	craft_label.add_theme_font_size_override("font_size", 27)
+	craft_label.add_theme_color_override("font_color", Color(0.25, 0.25, 0.25))
+	eq_panel.add_child(craft_label)
+	for row in range(2):
+		for col in range(2):
+			var slot := _make_slot(eq_panel,
+				Vector2(430 + col * 59, 70 + row * 59))
+			slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			eq_craft_slots.append(slot)
+	var arrow := Label.new()
+	arrow.text = "➜"
+	arrow.position = Vector2(548, 92)
+	arrow.size = Vector2(54, 54)
+	arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	arrow.add_theme_font_size_override("font_size", 40)
+	arrow.add_theme_color_override("font_color", Color(0.45, 0.45, 0.45))
+	eq_panel.add_child(arrow)
+	var result := _make_slot(eq_panel, Vector2(610, 99))
+	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# siatka ekwipunku 9x3: bloki 16x16, klik = do reki/hotbara
+	for i in range(27):
+		var pos := Vector2(82 + (i % 9) * 59, 275 + (i / 9) * 59)
+		if i < ALL_BLOCKS.size():
+			var bid := ALL_BLOCKS[i]
+			var btn := _make_slot(eq_panel, pos, cube_icons[bid])
+			btn.tooltip_text = BLOCK_NAMES[bid]
+			btn.pressed.connect(func() -> void:
+				hotbar[selected] = bid
+				_update_hand()
+				_update_hotbar()
+				_flash_name(BLOCK_NAMES[bid])
+				_toggle_eq(false))
+			eq_grid_buttons.append(btn)
+		else:
+			var empty := _make_slot(eq_panel, pos)
+			empty.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			eq_grid_buttons.append(empty)
+
+	# hotbar 9 slotow w eq: klik wybiera slot reki
+	for i in range(9):
+		var btn := _make_slot(eq_panel, Vector2(82 + i * 59, 461),
+			cube_icons[hotbar[i]])
+		var slot_index := i
 		btn.pressed.connect(func() -> void:
-			hotbar[selected] = bid
+			selected = slot_index
 			_update_hand()
 			_update_hotbar()
-			_flash_name(BLOCK_NAMES[bid])
-			_toggle_eq(false))
-		grid.add_child(btn)
-	var foot := Label.new()
-	foot.text = "WASD ruch • Spacja skok • LPM kop • PPM postaw\n1-9 hotbar • F latanie • Shift sprint • R nowy swiat"
-	foot.add_theme_font_size_override("font_size", 15)
-	foot.add_theme_color_override("font_color", Color(0.9, 0.9, 0.85))
-	vbox.add_child(foot)
+			_flash_name(BLOCK_NAMES[hotbar[selected]]))
+		eq_hotbar_buttons.append(btn)
+
+	var hint := Label.new()
+	hint.text = "Kliknij blok, zeby wziac go do reki • E zamyka"
+	hint.position = Vector2(82, 522)
+	hint.size = Vector2(536, 24)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", Color(0.30, 0.30, 0.30))
+	eq_panel.add_child(hint)
 
 func _toggle_eq(open: bool) -> void:
 	eq_open = open
 	eq_panel.visible = open
 	crosshair.visible = not open
+	hotbar_box.visible = not open
+	hud_label.visible = not open
+	title_label.visible = not open
+	name_label.visible = not open
+	hand_root.visible = not open
+	if open:
+		_update_hotbar()
 	_capture_mouse(not open)
 
 func _update_hotbar() -> void:
@@ -898,7 +1127,7 @@ func _update_hotbar() -> void:
 		return
 	for i in range(9):
 		var btn: Button = hotbar_box.get_child(i)
-		btn.icon = tile_icons[hotbar[i]]
+		btn.icon = cube_icons[hotbar[i]]
 		btn.text = str(i + 1)
 		btn.add_theme_font_size_override("font_size", 13)
 		if i == selected:
@@ -907,6 +1136,17 @@ func _update_hotbar() -> void:
 		else:
 			btn.add_theme_stylebox_override("normal",
 				_style(Color(0.10, 0.10, 0.10, 0.75), Color(0.65, 0.65, 0.65), 2))
+	# ten sam hotbar w panelu eq, wybrany slot podswietlony
+	for i in range(eq_hotbar_buttons.size()):
+		var eq_btn := eq_hotbar_buttons[i]
+		eq_btn.icon = cube_icons[hotbar[i]]
+		eq_btn.tooltip_text = BLOCK_NAMES[hotbar[i]]
+		if i == selected:
+			eq_btn.add_theme_stylebox_override("normal",
+				_slot_style(Color(0.72, 0.72, 0.72), Color(1, 0.82, 0.12), 3))
+		else:
+			eq_btn.add_theme_stylebox_override("normal",
+				_slot_style(Color(0.545, 0.545, 0.545), Color(0.216, 0.216, 0.216), 2))
 
 func _update_hud() -> void:
 	if not hud_label:
@@ -974,7 +1214,35 @@ func _run_self_test() -> void:
 		var icon: ImageTexture = tile_icons[b]
 		if icon.get_width() != 16 or icon.get_height() != 16:
 			ok = false
-			print("FAIL: ikona nie 16x16 ", b)
+			print("FAIL: tekstura nie 16x16 ", b)
+		var cube: ImageTexture = cube_icons[b]
+		if cube.get_width() != 48 or cube.get_height() != 48:
+			ok = false
+			print("FAIL: ikonka 3D nie 48x48 ", b)
+	# eq jak na zdjeciu: zbroja 4, konstruowanie 2x2, siatka 9x3, hotbar 9
+	if eq_armor_slots.size() != 4 or eq_craft_slots.size() != 4 \
+			or eq_grid_buttons.size() != 27 or eq_hotbar_buttons.size() != 9:
+		ok = false
+		print("FAIL: uklad eq ", eq_armor_slots.size(), " ",
+			eq_craft_slots.size(), " ", eq_grid_buttons.size(), " ",
+			eq_hotbar_buttons.size())
+	# klik bloku w siatce wybiera go do reki/hotbara
+	_toggle_eq(true)
+	if not eq_panel.visible:
+		ok = false
+		print("FAIL: eq nie otwarte")
+	selected = 0
+	eq_grid_buttons[8].pressed.emit() # cegly
+	if hotbar[selected] != B_BRICK or eq_open:
+		ok = false
+		print("FAIL: klik eq nie wybral bloku do reki")
+	# klik slotu hotbara w eq wybiera slot reki
+	_toggle_eq(true)
+	eq_hotbar_buttons[3].pressed.emit()
+	if selected != 3:
+		ok = false
+		print("FAIL: klik hotbara w eq")
+	_toggle_eq(false)
 	# raycast w dol na ziemie
 	_update_camera()
 	pitch = -1.4
