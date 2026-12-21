@@ -1,0 +1,175 @@
+# BananaCraft — eksport Godot 4.7.2 na Windows (jeden plik BananaCraft.exe, PCK w środku)
+# i publikacja w Releases pod tagiem v1.0.
+name: Build BananaCraft.exe (Godot 4.7.2)
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-exe-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.7.2-stable
+  GODOT_TEMPLATES_VERSION: 4.7.2.stable
+
+jobs:
+  build:
+    name: Eksport Windows + publikacja v1.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+
+      - name: Cache pobrań Godota (edytor + export templates)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-downloads
+          key: godot-4.7.2-stable-linux-x86_64-templates-v1
+
+      - name: Pobierz Godot 4.7.2 i export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-downloads
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          curl -fL --retry 5 --retry-delay 5 \
+            -o ~/godot-downloads/Godot_v${GODOT_VERSION}_linux.x86_64.zip \
+            "${base}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 5 --retry-delay 5 \
+            -o ~/godot-downloads/Godot_v${GODOT_VERSION}_export_templates.tpz \
+            "${base}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          ls -lh ~/godot-downloads
+
+      - name: Zainstaluj Godota i templates
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-bin
+          unzip -q -o ~/godot-downloads/Godot_v${GODOT_VERSION}_linux.x86_64.zip -d ~/godot-bin
+          godot_bin="$HOME/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$godot_bin"
+          echo "GODOT=$godot_bin" >> "$GITHUB_ENV"
+          templates_dir="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATES_VERSION}"
+          mkdir -p "$templates_dir" /tmp/godot-templates
+          unzip -q -o ~/godot-downloads/Godot_v${GODOT_VERSION}_export_templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$templates_dir/"
+          echo "Wersja templates: $(cat "$templates_dir/version.txt")"
+          test -f "$templates_dir/windows_release_x86_64.exe"
+          "$godot_bin" --version
+
+      - name: Import projektu (headless)
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/import.log"
+          timeout 600 "$GODOT" --headless --path . --import 2>&1 | tee "$log"
+          if grep -qE 'SCRIPT ERROR|Parse Error|Failed loading resource|Failed to load script' "$log"; then
+            echo "::error::Import zgłosił błędy ładowania zasobów/skryptów (log powyżej)."
+            exit 1
+          fi
+
+      - name: Walidacja skryptów (scripts/*.gd)
+        run: |
+          set -uo pipefail
+          fail=0
+          for script in scripts/*.gd; do
+            echo "== $script"
+            log="$RUNNER_TEMP/check-$(basename "$script").log"
+            if ! timeout 120 "$GODOT" --headless --path . --check-only --script "res://$script" 2>&1 | tee "$log"; then
+              echo "::error file=$script::--check-only zwrócił błąd dla $script"
+              fail=1
+            fi
+            if grep -qE 'SCRIPT ERROR|Parse Error|Failed to load script' "$log"; then
+              echo "::error file=$script::Błąd skryptu w $script (szczegóły w logu powyżej)"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: Self-test (export-pack + uruchomienie pck headless)
+        run: |
+          set -euo pipefail
+          timeout 600 "$GODOT" --headless --path . --export-pack "Windows Desktop" "$RUNNER_TEMP/BananaCraft-smoke.pck"
+          test -s "$RUNNER_TEMP/BananaCraft-smoke.pck"
+          log="$RUNNER_TEMP/smoke.log"
+          timeout 120 "$GODOT" --headless --main-pack "$RUNNER_TEMP/BananaCraft-smoke.pck" -- --self-test >"$log" 2>&1 || {
+            cat "$log"
+            echo "::error::Self-test z wyeksportowanego pck nie przeszedł."
+            exit 1
+          }
+          cat "$log"
+          grep -q "BANANACRAFT SELF-TEST OK" "$log"
+          if grep -qE 'SCRIPT ERROR|Parse Error|Failed loading resource|Failed to load' "$log"; then
+            echo "::error::Self-test wykrył błędy skryptów (log powyżej)."
+            exit 1
+          fi
+          echo "Self-test OK."
+
+      - name: Eksport BananaCraft.exe (Windows Desktop, release)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          log="$RUNNER_TEMP/export.log"
+          timeout 600 "$GODOT" --headless --path . --export-release "Windows Desktop" "$GITHUB_WORKSPACE/build/BananaCraft.exe" 2>&1 | tee "$log"
+          if grep -qE 'SCRIPT ERROR|Parse Error|Failed loading resource|Failed to load script' "$log"; then
+            echo "::error::Eksport zgłosił błędy skryptów/zasobów (log powyżej)."
+            exit 1
+          fi
+
+      - name: Weryfikacja BananaCraft.exe
+        run: |
+          set -euo pipefail
+          test -f build/BananaCraft.exe
+          size=$(stat -c%s build/BananaCraft.exe)
+          echo "Rozmiar BananaCraft.exe: $size bajtów"
+          if [ "$size" -lt 5000000 ]; then
+            echo "::error::BananaCraft.exe jest podejrzanie mały ($size bajtów)."
+            exit 1
+          fi
+          file build/BananaCraft.exe
+          file build/BananaCraft.exe | grep -q 'PE32+ executable'
+          file build/BananaCraft.exe | grep -qi 'x86-64'
+          ls -lh build/
+
+      - name: Artefakt (kopia zapasowa buildu)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BananaCraft-exe
+          path: build/BananaCraft.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publikacja w Releases (tag v1.0)
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v1.0
+          name: BananaCraft v1.0
+          draft: false
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: build/BananaCraft.exe
+          body: |
+            ## BananaCraft v1.0 🍌
+
+            Nasz wlasny voxelowy swiat jak Minecraft, ale bananowy!
+            Wszystkie tekstury blokow sa wlasne, kazda 16x16 pikseli.
+
+            - Generowanie swiata: wzgorza, drzewa, woda, snieg, bananowy luk
+            - Kopanie (LPM) i stawianie blokow (PPM), raczka z blokiem po prawej
+            - Pelne eq pod E + hotbar 1-9 z ikonami tekstur
+            - WASD + mysz, Spacja skok, Shift sprint, F latanie, R nowy swiat
+            - Swiat zapisuje sie sam
+
+            ### Jak zagrac
+            1. Pobierz **BananaCraft.exe** ponizej (jeden plik).
+            2. Uruchom na Windows 64-bit. SmartScreen: Wiecej informacji -> Uruchom mimo to.
+
+            Commit: ${{ github.sha }}
